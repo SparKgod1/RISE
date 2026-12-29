@@ -31,3 +31,49 @@ HF_HUB_OFFLINE=1 python -B -m pelican.serve --rig "$IPC_DIR/rig.json" \
 ## 低资源检查
 
 服务加 `--cpu-probe --once` 后只处理一个检查请求。此模式严格加载 Pelican 发布权重的前两个 MoE 块、一个 VACE 提示块、动作编码器、输出层以及完整 Wan VAE。使用 32×48 像素、零文本上下文和单次 Euler 更新，无 CFG。它用于检查条件构造、张量、编解码及跨进程传输，不能评价视频质量。正式客户端拒绝连接检查模式。单元测试可在 RISE 根目录运行 `python -B -m unittest discover -s dynamics/pelican`。
+
+## 不启动训练的端到端验证
+
+从 RISE 根目录执行 [check_online.sh](check_online.sh)。需要上面导出的标定、单任务 30 Hz 的 [G2 数据与分位数](../../docs/g2_policy_value.md)、本地 tokenizer 以及 Pelican 基础权重。两个容器从本地镜像启动，禁止访问网络与 GPU，分别限 1 核和 5 GiB、1 核和 3 GiB 内存。使用一次性 socket。默认使用 `local/rsi-world:2` 与 `local/openpi-train:pi05-bowl`，可用 `PELICAN_IMAGE`、`OPENPI_IMAGE` 指定兼容镜像。
+
+```bash
+export G2_RIG="$IPC_DIR/rig.json"
+export PALIGEMMA_TOKENIZER=/path/to/paligemma_tokenizer.model
+export RISE_G2_DATASET=/path/to/one/g2/snapshot
+export RISE_G2_ASSETS=/path/to/norms
+export PELICAN_ROOT="$PWD/../models/Pelican-Sim1.0"
+export WORLD_DIR=/mnt/nas_48T/RSI/world_sim
+bash dynamics/pelican/check_online.sh
+```
+
+默认读取 `$WORLD_DIR/checkpoints/Pelican-Sim-1.0/model_ema_bf16.pt` 和 `$WORLD_DIR/checkpoints/Wan2.1_VAE.pth`，可用 `PELICAN_EMA`、`WAN_VAE` 覆盖。OpenPI 镜像如果缺少 kornia、matplotlib，可设置 `OPENPI_EXTRA` 为安装了它们的兼容 Python 包目录。验证时外挂了 kornia 0.8.1 和 matplotlib 3.10.1，镜像内 Python 为 3.11。
+
+这个检查使用随机初始化的缩小版 π0.5 Policy 和 Value，视觉与语言网络各两层，动作去噪两步。读取指定轨迹第一行的 `observation.state` 和三路视频首帧，不读取专家动作或未来状态。Policy 输出 50 个 16 维绝对目标，Pelican 按 28 维条件生成 25 张预测画布。三视角各自恢复原宽高比并补边至 224×224。Value 依次计算当前帧和 25 个未来帧，默认优势为未来分数均值减当前分数，乘 5 后截断至 [-1, 1]。第 2、4、…、50 控制步分别记录一次相对初始帧的分差，其余为零。第 50 步更新图像与归一化状态并重新生成状态提示词。第二次 Policy 预测使用更新后的观测。
+
+成功时，JSON 中的 `commands` 和 `next_commands` 均为 [1, 50, 16]，`scores_including_anchor` 为 [1, 26]，`reward_steps` 为 [1, 50]。此检查不衡量任务成功率，输出不能用于控制机器人。
+
+## 使用配套权重的单次推理
+
+在 OpenPI / RLinf 环境中，从 RISE 根目录执行。与 Pelican 服务共享同一 socket 路径。分开使用推理 GPU，服务端不加 `--cpu-probe`。Policy 和 Value 都使用包含 `model.safetensors` 的 PyTorch 步数目录。Policy 的 assets 与 `RISE_G2_ASSETS` 中的状态、动作分位数应一致。缺少模型参数时会中止。还需预先缓存 PaliGemma tokenizer。
+
+```bash
+export RISE_ROOT="$PWD"
+export OFF="$PWD/policy_and_value/policy_offline_and_value"
+export ON="$PWD/policy_and_value/policy_online"
+export PYTHONPATH="$OFF/src:$OFF/mini_lerobot/src:$ON:$PWD/dynamics${PYTHONPATH:+:$PYTHONPATH}"
+export RISE_G2_POLICY_CKPT=/path/to/g2_policy/step
+export RISE_G2_VALUE_CKPT=/path/to/g2_value/step
+export RISE_PELICAN_SOCKET="$IPC_DIR/pelican.sock"
+python -B "$ON/examples/embodiment/infer_g2_pelican.py" --episode 0
+```
+
+[推理入口](../../policy_and_value/policy_online/examples/embodiment/infer_g2_pelican.py) 调用 RLinf 的 `predict_action_batch`，不创建优化器、Ray 集群或机器人连接。需要使用现有在线学习框架时，配置为 `rl_release` 加 Hydra 覆盖项 `+g2=pelican`，见 [配置文件](../../policy_and_value/policy_online/examples/embodiment/config/g2/pelican.yaml)。每台 Rollout 节点都要能访问本地的服务和以上环境变量。服务串行处理每个样本，默认一次请求超时 1800 秒。配置保留上游专家数据混合逻辑，单次推理入口始终使用 Policy 采样。
+
+## 回归测试
+
+设置上述 Python 路径、数据和归一化目录后，在 OpenPI 环境执行以下命令。若额外设置 `RISE_G2_TEST_SOCKET` 指向一个新启动的 `--cpu-probe --once` 服务，测试还会通过 RLinf 的 EnvOutput 和 RoborlEnv.chunk_step 检查完整回路，并在固定随机种子下比较原始专家标签与清零标签对应的预测动作。
+
+```bash
+CUDA_VISIBLE_DEVICES=-1 JAX_PLATFORMS=cpu TORCH_COMPILE_DISABLE=1 TORCHDYNAMO_DISABLE=1 \
+  RISE_G2_TEST_SAMPLE=1 python -B "$ON/examples/embodiment/test_g2_pelican.py"
+```

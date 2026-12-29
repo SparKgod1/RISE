@@ -315,7 +315,17 @@ class RoborlEnv(gym.Env):
             
         terminations = np.zeros(self.num_envs, dtype=bool)
         
-        if pred_result != None:
+        if pred_result is not None and "pelican_values" in pred_result:
+            from rlinf.models.embodiment.modules.pelican_rollout import advance
+
+            rewards = pred_result["rm_value"]
+            step_reward = self.cfg.reward_coef * rewards[:, action_step].cpu().numpy()
+            if action_step + 1 == rewards.shape[1]:
+                self.current_lerobot_obs = advance(
+                    self.current_lerobot_obs, pred_result, self.data_config,
+                    self.policy_prompt, self.with_advantage_condition,
+                )
+        elif pred_result is not None:
             # * WM prediction with inferred reward
 
             action_indice = action_step // self.wm_action_interval

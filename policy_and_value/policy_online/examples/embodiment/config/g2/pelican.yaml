@@ -1,0 +1,18 @@
+# @package _global_
+
+algorithm:
+  policy_config_name: G2_Policy_offline_release
+  wm_action_interval: 2
+
+rollout:
+  model_dir: ${oc.env:RISE_G2_POLICY_CKPT}
+
+actor:
+  model:
+    action_dim: 16
+    openpi:
+      dynamics_model_config: pelican
+      reward_model_config: G2_value_release
+      reward_model_ckpt: ${oc.env:RISE_G2_VALUE_CKPT}
+      use_his_obs: false
+      use_torch_compile: false

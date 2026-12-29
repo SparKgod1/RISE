@@ -6,7 +6,7 @@ export RISE_REPO_ROOT=$(dirname $(dirname "$REPO_PATH"))
 # export OPENPI_VALUE_SRC="${RISE_REPO_ROOT}/policy_and_value/policy_offline_and_value/src"
 # export DYNAMICS_ROOT="${RISE_REPO_ROOT}/dynamics"
 
-export PYTHONPATH="${RISE_REPO_ROOT}/dynamics/dynamics_model:${PYTHONPATH}"
+export PYTHONPATH="${RISE_REPO_ROOT}/dynamics:${RISE_REPO_ROOT}/dynamics/dynamics_model:${PYTHONPATH}"
 export SRC_FILE="${EMBODIED_PATH}/train_embodied_agent.py"
 
 export MUJOCO_GL="egl"
@@ -32,6 +32,8 @@ echo "Using Python at $(which python)"
 LOG_DIR="${REPO_PATH}/logs/$(date +'%Y%m%d-%H:%M:%S')" #/$(date +'%Y%m%d-%H:%M:%S')"
 MEGA_LOG_FILE="${LOG_DIR}/run_embodiment.log"
 mkdir -p "${LOG_DIR}"
-CMD="python ${SRC_FILE} --config-path ${EMBODIED_PATH}/config/ --config-name ${CONFIG_NAME} runner.logger.log_path=${LOG_DIR}"
-echo ${CMD} > ${MEGA_LOG_FILE}
-${CMD} 2>&1 | tee -a ${MEGA_LOG_FILE}
+CMD=(python "$SRC_FILE" --config-path "$EMBODIED_PATH/config/" --config-name "$CONFIG_NAME"
+     "runner.logger.log_path=$LOG_DIR" "${@:2}")
+printf '%q ' "${CMD[@]}" > "$MEGA_LOG_FILE"
+printf '\n' >> "$MEGA_LOG_FILE"
+"${CMD[@]}" 2>&1 | tee -a "$MEGA_LOG_FILE"

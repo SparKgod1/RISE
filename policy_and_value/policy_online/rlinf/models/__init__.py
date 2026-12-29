@@ -75,7 +75,9 @@ def get_model(model_path, cfg: DictConfig, override_config_kwargs=None):
         if actor_model_config.train_expert_only:
             model.freeze_vlm()
         
-        safetensors.torch.load_model(model, weight_path, strict=False)
+        missing, _ = safetensors.torch.load_model(model, weight_path, strict=False)
+        if data.base_config and data.base_config.is_g2 and missing:
+            raise ValueError(f"Incomplete G2 Policy checkpoint: {sorted(missing)[:5]}")
         model.paligemma_with_expert.to_bfloat16_for_selected_params("bfloat16")
         # load data stats
         data_config = actor_train_config.data.create(

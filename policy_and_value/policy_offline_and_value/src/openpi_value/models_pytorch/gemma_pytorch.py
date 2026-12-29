@@ -16,6 +16,7 @@ class PaliGemmaWithExpertModel(nn.Module):
         action_expert_config,
         use_adarms=None,
         precision: Literal["bfloat16", "float32"] = "bfloat16",
+        tiny_vision: bool = False,
     ):
         if use_adarms is None:
             use_adarms = [False, False]
@@ -36,7 +37,16 @@ class PaliGemmaWithExpertModel(nn.Module):
         vlm_config_hf.text_config.use_adarms = use_adarms[0]
         vlm_config_hf.text_config.adarms_cond_dim = vlm_config.width if use_adarms[0] else None
         vlm_config_hf.vision_config.intermediate_size = 4304
-        vlm_config_hf.vision_config.projection_dim = 2048
+        vlm_config_hf.vision_config.projection_dim = vlm_config.width
+        if tiny_vision:
+            # Match the repository's 64-wide dummy Gemma for inference-only CPU checks.
+            vision = vlm_config_hf.vision_config
+            vision.hidden_size = vlm_config.width
+            vision.num_attention_heads = 4
+            vision.num_hidden_layers = 2
+            vision.patch_size = 32
+            vision.intermediate_size = vlm_config.mlp_dim
+            vlm_config_hf.projection_dim = vlm_config.width
         vlm_config_hf.vision_config.projector_hidden_act = "gelu_fast"
         vlm_config_hf.vision_config.torch_dtype = "float32"
 

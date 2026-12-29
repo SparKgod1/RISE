@@ -314,8 +314,12 @@ def build_model_only(config_name: str, ckpt_dir: str):
     model_path = os.path.join(checkpoint_dir, "model.safetensors")
     logging.info(f"Loading weights from: {model_path}")
     try:
-        safetensors.torch.load_model(model, model_path, strict=False)
+        missing, _ = safetensors.torch.load_model(model, model_path, strict=False)
+        if config_name == "G2_value_release" and missing:
+            raise ValueError(f"Incomplete G2 Value checkpoint: {sorted(missing)[:5]}")
     except FileNotFoundError:
+        if config_name == "G2_value_release":
+            raise
         logging.error(f"Could not find model weights at {model_path}")
         # Fallback to config path if specified
         if config.pytorch_weight_path:
@@ -347,7 +351,7 @@ def build_model_only(config_name: str, ckpt_dir: str):
 
 
 class RewardModel:
-    def __init__(self, config_name: str, ckpt_dir: str, split: str = "val_tasks", metric_only: bool = False, output_video_dir: str = "./visualizations"):
+    def __init__(self, config_name: str, ckpt_dir: str, split: str = "val_tasks", metric_only: bool = False, output_video_dir: str = "./visualizations", *, model=None):
         """
             Initialize the RewardModel class
 
@@ -375,7 +379,11 @@ class RewardModel:
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         
         
-        self.model, self.config = build_model_only(config_name, ckpt_dir)
+        if model is None:
+            self.model, self.config = build_model_only(config_name, ckpt_dir)
+        else:
+            self.model, self.config = model, _config.get_config(config_name)
+            self.device = next(model.parameters()).device
         
         self.tokenizer = _tokenizer.PaligemmaTokenizer(self.config.model.max_token_len)
 
@@ -456,8 +464,8 @@ class RewardModel:
 
                 Return True if it is batch input, otherwise return False.
         """
-        # If prompts is a list with a length greater than 1, it is considered batch input.
-        if isinstance(prompts, list) and len(prompts) > 1:
+        # A list is a batch even for a single tail frame (move it to the model device).
+        if isinstance(prompts, list) and len(prompts) > 0:
             return True
         
         # If the state in the observation has a batch dimension greater than 1, it is also considered as batch input.

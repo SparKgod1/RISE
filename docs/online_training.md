@@ -1,6 +1,8 @@
 
 ## 🏃‍♂️ Online Training
 
+For G2 with Pelican, see the [inference-only check and rollout settings](../dynamics/pelican/ONLINE.md) before launching any training job.
+
 To start training, run the embodiment script with your configuration file:
 
 ```bash

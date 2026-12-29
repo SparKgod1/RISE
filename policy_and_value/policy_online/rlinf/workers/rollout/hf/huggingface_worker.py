@@ -310,7 +310,8 @@ class MultiStepRolloutWorker(Worker):
 
     def offload_model(self):
         self.hf_model = self.hf_model.to("cpu")
-        if self.hf_model.config.add_dynamics_model:
+        if (self.hf_model.config.add_dynamics_model
+                and self.hf_model.config.dynamics_model_config != "pelican"):
             self.hf_model.dynamics_model.diffusion_model = self.hf_model.dynamics_model.diffusion_model.to("cpu")
             self.hf_model.dynamics_model.vae = self.hf_model.dynamics_model.vae.to("cpu")
             self.hf_model.dynamics_model.textencoder = self.hf_model.dynamics_model.text_encoder.to("cpu")
@@ -319,7 +320,8 @@ class MultiStepRolloutWorker(Worker):
 
     def reload_model(self):
         self.hf_model = self.hf_model.to(self.device)
-        if self.hf_model.config.add_dynamics_model:
+        if (self.hf_model.config.add_dynamics_model
+                and self.hf_model.config.dynamics_model_config != "pelican"):
             self.hf_model.dynamics_model.diffusion_model = self.hf_model.dynamics_model.diffusion_model.to(self.device)
             self.hf_model.dynamics_model.vae = self.hf_model.dynamics_model.vae.to(self.device)
             self.hf_model.dynamics_model.text_encoder = self.hf_model.dynamics_model.text_encoder.to(self.device)

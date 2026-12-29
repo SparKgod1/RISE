@@ -18,6 +18,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+import os
+
 import jax
 import numpy as np
 import torch
@@ -28,9 +30,7 @@ from openpi_value.models import model as _model
 from openpi_value.models.pi0_config import Pi0Config_Custom
 from openpi_value.models_pytorch.pi0_pytorch import PI0Pytorch, make_att_2d_masks
 
-from rlinf.models.embodiment.modules.explore_noise_net import ExploreNoiseNet
 from rlinf.models.embodiment.modules.value_head import ValueHead
-from rlinf.models.embodiment.modules.dynamics_model import DynamicsModel
 from rlinf.models.embodiment.modules.reward_model import RewardModel, resize_with_pad_torch, process_view_torch_rm, write_episode_video_rm
 from rlinf.utils.wm_utils import process_observations_dual_arm, process_actions, concat_obs_and_original
 from einops import rearrange
@@ -163,6 +163,7 @@ class OpenPi0ForRLActionPrediction(PI0Pytorch):
     def __init__(
         self,
         config: OpenPi0Config,
+        *, pelican_client=None, reward_model=None,
     ):
         # Override `sample_actions` to prevent parent class polymorphic call
         sample_actions_func = self.sample_actions
@@ -197,17 +198,32 @@ class OpenPi0ForRLActionPrediction(PI0Pytorch):
         self.reward_mode = getattr(self.config, "reward_mode", "v1")
         
         if self.config.add_dynamics_model:
-            self.dynamics_model = DynamicsModel(self.config.dynamics_model_config)
-            if use_torch_compile:
-                self.dynamics_model.pipe.transformer = torch.compile(self.dynamics_model.pipe.transformer)
+            if self.config.dynamics_model_config == "pelican":
+                from pelican.transport import Client
+
+                if not (self.config.offline_rl and self.config.add_reward_model
+                        and self.config.config_name == "G2_Policy_offline_release"
+                        and self.config.reward_model_config == "G2_value_release"):
+                    raise ValueError("Pelican needs G2 offline rollouts and the G2 Value model")
+                self.dynamics_model = pelican_client or Client(os.environ["RISE_PELICAN_SOCKET"])
+            else:
+                from rlinf.models.embodiment.modules.dynamics_model import DynamicsModel
+
+                self.dynamics_model = DynamicsModel(self.config.dynamics_model_config)
+                if use_torch_compile:
+                    self.dynamics_model.pipe.transformer = torch.compile(self.dynamics_model.pipe.transformer)
 
         if self.config.add_reward_model:
-            self.reward_model = RewardModel(self.config.reward_model_config, self.config.reward_model_ckpt)
+            self.reward_model = reward_model or RewardModel(
+                self.config.reward_model_config, self.config.reward_model_ckpt
+            )
             if use_torch_compile:
                 self.reward_model.model.sample_values = torch.compile(self.reward_model.model.sample_values, mode="reduce-overhead")
 
         # noise head for flow-noise
         if self.config.noise_method == "flow_noise":
+            from rlinf.models.embodiment.modules.explore_noise_net import ExploreNoiseNet
+
             self.noise_head = ExploreNoiseNet(
                 in_dim=1024,
                 out_dim=self.config.action_dim,
@@ -564,6 +580,19 @@ class OpenPi0ForRLActionPrediction(PI0Pytorch):
             result["conditional_advantage"] = action_advantage_original.cpu().contiguous()
         
         if self.config.add_dynamics_model and need_wm:
+            if self.config.dynamics_model_config == "pelican":
+                from rlinf.models.embodiment.modules.pelican_rollout import rollout
+
+                prediction = rollout(
+                    self.dynamics_model, self.reward_model, observation, actions_decoded,
+                    self._g2_data, self.config.default_prompt, stride=self.config.wm_action_interval,
+                    mode=self.reward_mode, chunk_reward=self.config.chunk_reward,
+                    scale=self.config.advantage_scale,
+                )
+                if not need_infer:
+                    prediction.pop("conditional_advantage")  # Keep the expert label.
+                result.update(prediction)
+                return actions_decoded_np, result
 
             if self.config.use_his_obs:
                 device = next(self.parameters()).device
@@ -827,9 +856,11 @@ class OpenPi0ForRLActionPrediction(PI0Pytorch):
             actions_shape = (bsize, self.config.action_horizon, self.config.action_dim)
             noise = self.sample_noise(actions_shape, device)
         else:
-            pad_width = (0, 18) 
-            noise_padded = F.pad(noise, pad_width, mode='constant', value=0)
-            noise = noise_padded.to(device)
+            if self._g2_data is not None:
+                if noise.shape[-1] not in (self.config.action_env_dim, self.config.action_dim):
+                    raise ValueError("G2 noise must have 16 or 32 channels")
+                noise = noise.reshape(bsize, self.config.action_horizon, -1)
+            noise = F.pad(noise, (0, self.config.action_dim - noise.shape[-1])).to(device)
         
         x_t = noise
         # add sde sample and traj collect
