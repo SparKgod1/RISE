@@ -3,6 +3,13 @@
 import numpy as np
 
 
+VIEWS = (
+    ("cam_high", "top_head", "head", "head"),
+    ("cam_left_wrist", "hand_left", "left", "wrist"),
+    ("cam_right_wrist", "hand_right", "right", "right_wrist"),
+)
+
+
 def to_pelican(state):
     """Convert measured native G2 joints, not simulator drives or policy targets."""
     state = np.asarray(state, dtype=np.float32)

@@ -2,7 +2,7 @@
 
 在 RISE 根目录执行。训练入口调用同级 `../models/train.py`，复用其 `Pelican-Sim1.0/` 源码、`local/rsi-world:2` 镜像和模型权重。目录不同可以设置 `RISE_MODELS_DIR` 或传 `--models-dir`。数据和权重根目录由 `WORLD_DIR` 指定，默认 `/mnt/nas_48T/RSI/world_sim`。主机需要 Python 3.10+、NumPy 和 Docker，正式训练与上游配置检查还需要 NVIDIA 容器运行环境。
 
-这一步可直接使用机器人轨迹，无需先训练策略。原生 RISE Dynamics 和在线策略入口保持原样。Pelican 微调产物目前还不能直接交给在线策略使用。
+这一步可直接使用机器人轨迹，无需先训练策略。完成多视角微调后，将 DCP 导出为 EMA .pt，见 [Pelican 在线服务](ONLINE.md)。
 
 ## 用已有示例检查
 
@@ -56,5 +56,5 @@ python3 -B dynamics/pelican/train.py --data "${data:?}" --steps "${STEPS:?}" \
 ## 上线前还要验证
 
 1. 在训练节点完成 DCP 初始化、整网损失和优化器更新、检查点保存与恢复，检查保留轨迹上的视频误差。
-2. 在线条件只能用当前状态和候选动作。需要根据动作预测关节响应并生成骨架，避免使用回放里的未来实测状态。
-3. [G2 策略和价值模型](../../docs/g2_policy_value.md)已支持离线 16 维动作与归一化。Pelican 还要拆分画布、对齐动作时间和价值打分帧，并接入在线推理入口。
+2. 用保留轨迹验证在线一步跟踪近似和被动指节投影，尤其是接触阶段。
+3. [G2 策略和价值模型](../../docs/g2_policy_value.md)已支持离线 16 维动作与归一化。正式评估需要配套的 G2 Policy、Value 和三视角 Pelican 权重。

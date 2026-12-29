@@ -11,14 +11,7 @@ import cv2
 import numpy as np
 import pyarrow.parquet as pq
 
-from g2 import forward_kinematics, load_joints, skeleton_frames, to_pelican
-
-
-VIEWS = (
-    ("cam_high", "top_head", "head", "head"),
-    ("cam_left_wrist", "hand_left", "left", "wrist"),
-    ("cam_right_wrist", "hand_right", "right", "right_wrist"),
-)
+from g2 import VIEWS, forward_kinematics, load_joints, skeleton_frames, to_pelican
 
 
 def read_pose(parquet, replay):
