@@ -25,6 +25,8 @@ def get_model(model_path, cfg: DictConfig, override_config_kwargs=None):
         import openpi_value.transforms as transforms
         from openpi_value.training import checkpoints as _checkpoints
         from openpi_value.training import config as _config
+        from openpi_value.policies import g2_rollout
+        from openpi_value.shared import g2
 
         from .embodiment.openpi_action_model import (
             OpenPi0Config,
@@ -36,7 +38,11 @@ def get_model(model_path, cfg: DictConfig, override_config_kwargs=None):
 
         actor_model_config = actor_train_config.model
                 
-        default_prompt = actor_train_config.data.default_prompt
+        data = actor_train_config.data
+        default_prompt = (
+            g2_rollout.task_prompt(data.repo_id)
+            if data.base_config and data.base_config.is_g2 else data.default_prompt
+        )
         assert default_prompt is not None, "Default prompt must be provided in the data config."
         
         openpi0_config = {**actor_model_config.__dict__, "default_prompt": default_prompt}
@@ -55,6 +61,8 @@ def get_model(model_path, cfg: DictConfig, override_config_kwargs=None):
         if override_config_kwargs is not None:
             for key, val in override_config_kwargs.items():
                 actor_model_config.__dict__[key] = val
+        if data.base_config and data.base_config.is_g2 and actor_model_config.action_env_dim != g2.DIM:
+            raise ValueError("Set actor.model.action_dim=16 for G2 while keeping the OpenPI projection at 32")
         # load model
         checkpoint_dir = download.maybe_download(str(model_path))
         weight_path = os.path.join(checkpoint_dir, "model.safetensors")
@@ -89,10 +97,14 @@ def get_model(model_path, cfg: DictConfig, override_config_kwargs=None):
                 norm_stats = _checkpoints.load_norm_stats(
                     checkpoint_dir, data_config.asset_id
                 )
+        if data_config.is_g2:
+            norm_stats = g2_rollout.check_stats(data_config, norm_stats)
+
         # wrappers
         repack_transforms = transforms.Group()
 
         model.setup_wrappers(
+            g2_data=data_config if data_config.is_g2 else None,
             transforms=[
                 *repack_transforms.inputs,
                 transforms.InjectDefaultPrompt(default_prompt),

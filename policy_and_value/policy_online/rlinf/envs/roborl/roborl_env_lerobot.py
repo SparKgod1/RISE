@@ -15,10 +15,17 @@
 import copy
 from typing import List, Optional, Union
 
-import gym
+try:
+    import gym
+except ModuleNotFoundError as exc:
+    if exc.name != "gym":
+        raise
+    import gymnasium as gym
 import numpy as np
 import torch
 
+from openpi_value.policies import g2_rollout
+from openpi_value.shared import g2
 from openpi_value.training import config as _config
 import openpi_value.training.episode_base_data_loader as _data
 from dataclasses import replace
@@ -109,6 +116,7 @@ class RoborlEnv(gym.Env):
         
         if not self.with_advantage_condition:
             # * If no with_advantage_condition, pop out the action_advantage in repack_transform.
+            self.policy_config = copy.deepcopy(self.policy_config)
             self.policy_config.data.repack_transforms.inputs[0].structure.pop('action_advantage', None)
         
         self.data_loader, self.data_config = build_datasets(self.policy_config)
@@ -137,8 +145,11 @@ class RoborlEnv(gym.Env):
         
         
         # * Custom
-        self.action_dim = 14  # * agilex
-        self.policy_prompt = self.policy_config.data.default_prompt
+        self.action_dim = g2.DIM if self.data_config.is_g2 else 14
+        self.policy_prompt = (
+            g2_rollout.task_prompt(self.data_config.repo_id)
+            if self.data_config.is_g2 else self.policy_config.data.default_prompt
+        )
         self.tokenize_transform = self.data_config.model_transforms.inputs[2]
 
     @property
@@ -322,8 +333,15 @@ class RoborlEnv(gym.Env):
             self.current_lerobot_obs.state[:,:self.action_dim] = pred_result['next_state'][:, :self.action_dim]
             
             
-            if self.with_advantage_condition:
-                pseudo_action_advantage = torch.tensor(1.0)  
+            if self.data_config.is_g2:
+                state = self.current_lerobot_obs.state
+                tokens = g2_rollout.tokenize_states(
+                    self.data_config, self.policy_prompt, state,
+                    torch.ones(len(state)) if self.with_advantage_condition else None,
+                )
+                self.current_lerobot_obs = replace(self.current_lerobot_obs, **tokens)
+            elif self.with_advantage_condition:
+                pseudo_action_advantage = torch.tensor(1.0)
                 # * used to generate action as IL ground-truth
                 
                 def process_prompt_batch(prompt, action_advantage, state):

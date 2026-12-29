@@ -43,7 +43,12 @@ class SequentialEpisodeSampler(Sampler):
         shuffle_episodes: bool = True,
         seed: int = 0
     ):
-        self.dataset = dataset._dataset
+        # Prompt-from-task and model transforms can each wrap the same dataset.
+        from openpi_value.training.data_loader import TransformedDataset
+
+        self.dataset = dataset
+        while isinstance(self.dataset, TransformedDataset):
+            self.dataset = self.dataset._dataset
         
         # * self.dataset is correct
         # * CustomMultiLeRobotDataset

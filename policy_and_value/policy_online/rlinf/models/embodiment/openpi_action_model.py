@@ -23,6 +23,7 @@ import numpy as np
 import torch
 
 from openpi_value import transforms as _transforms
+from openpi_value.policies import g2_rollout
 from openpi_value.models import model as _model
 from openpi_value.models.pi0_config import Pi0Config_Custom
 from openpi_value.models_pytorch.pi0_pytorch import PI0Pytorch, make_att_2d_masks
@@ -222,6 +223,7 @@ class OpenPi0ForRLActionPrediction(PI0Pytorch):
             setattr(module, "_fsdp_wrap_name", path_parts[-1] if path_parts else name)
             
         self.need_infer = False
+        self._g2_data = None
 
     def set_global_step(self, global_step):
         self.global_step = global_step
@@ -230,11 +232,15 @@ class OpenPi0ForRLActionPrediction(PI0Pytorch):
         self,
         transforms: Sequence[_transforms.DataTransformFn] = (),
         output_transforms: Sequence[_transforms.DataTransformFn] = (),
+        g2_data=None,
     ):
+        self._g2_data = g2_data
         self._input_transform = _transforms.compose(transforms)
         self._output_transform = _transforms.compose(output_transforms)
 
     def input_transform(self, obs: dict, transpose=True):
+        if self._g2_data is not None and self.config.offline_rl and "prompt" not in obs:
+            return g2_rollout.replay_inputs(self._g2_data, self.config.default_prompt, obs)
         inputs = jax.tree.map(lambda x: x, obs)
         # process input
         first_process = "prompt" in inputs.keys()
@@ -790,8 +796,10 @@ class OpenPi0ForRLActionPrediction(PI0Pytorch):
                 result["next_left"] = pred_next_obs[:,1].cpu().contiguous()
                 result["next_right"] = pred_next_obs[:,2].cpu().contiguous()
 
-                # result["next_state"] = actions_decoded[:,-1].cpu().contiguous()
-                result["next_state"] = action_pred[:,-1].cpu().contiguous()  # * Bugfixed.
+                if self._g2_data is not None:
+                    result["next_state"] = g2_rollout.target_as_state(actions_decoded, self._g2_data)
+                else:
+                    result["next_state"] = action_pred[:, -1].cpu().contiguous()
                 
                 result["history_obs"] = history_obs
                 
@@ -982,7 +990,8 @@ class OpenPi0ForRLActionPrediction(PI0Pytorch):
             else:
                 values = torch.stack(values, dim=1).mean(dim=-1, keepdim=True)
         else:
-            log_probs = torch.zeros([bsize,num_steps,self.config.action_horizon, self.config.action_dim])
+            width = self.config.action_env_dim if self._g2_data is not None else self.config.action_dim
+            log_probs = torch.zeros([bsize, num_steps, self.config.action_horizon, width])
             values = torch.zeros([bsize,1])
         
         return {

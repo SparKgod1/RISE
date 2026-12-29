@@ -18,6 +18,8 @@
 - Value 共享同一套数据处理。保留发布版的视觉价值头、`loss_action_weight=0`、`discrete_state_input=False`、`p_mask_ego_state=1`、γ=0.995 和目标网络更新系数 0.01。它不回归 16 维动作。沿用原版依据路径中 `fail`、`infer` 和 `success` 判断失败的规则。混合成败的回合需要另行提供可靠标签。
 - 推理用 `create_trained_policy` 加载同名 G2 配置和训练检查点。传入 `images`、16 维原始 `state` 和 `prompt`，也可在创建时指定 `default_prompt`。归一化文件随训练检查点保存在 `assets/g2_joint16/norm_stats.json`。用相同统计量还原夹爪并按机器人限位执行。
 
+模型预处理需要 Kornia，打分脚本导入时需要 Matplotlib。若复用旧镜像，请核对 [pyproject.toml](../policy_and_value/policy_offline_and_value/pyproject.toml) 的运行依赖和 Transformers 4.53.2 的 OpenPI 补丁。数据检查本身无需模型权重。
+
 ## 仅做 CPU 检查
 
 ```bash
@@ -57,3 +59,19 @@ RISE_G2_DATASET="$LABEL_WORK/g2_w_adv" torchrun --standalone --nproc_per_node="$
 ```
 
 检查打分后每个回合的帧数和 `action_advantage` 列。打分仅增加标签，继续使用原训练集的统计量。以上步骤不需要先训练 Pelican。在线生成还需要与 G2 动作和三视角时序匹配的世界模型。
+
+## 在线回放的接口边界
+
+使用单任务快照，环境和 Actor 均需能读取同一份 `RISE_G2_DATASET` 与 `RISE_G2_ASSETS`。相对原版 `rl_release.yaml`，G2 对应的 Hydra 配置项如下。
+
+```text
+algorithm.policy_config_name=G2_Policy_offline_release
+actor.model.action_dim=16
+actor.model.openpi.reward_model_config=G2_value_release
+```
+
+这里的 `actor.model.action_dim` 配置环境与日志概率宽度，经插值传给 `openpi.action_env_dim`。OpenPI 网络本身仍使用 32 维。Actor 在加载时核对检查点和数据集的状态、动作分位数。回放时只用已归一化状态的前 16 维重新编码提示词，保留两个夹爪。
+
+当前在线环境用已输出动作块的最后一条绝对目标近似下一状态。这个近似会忽略跟踪误差与接触延迟。它不读取未来实测关节。测试覆盖顺序加载、提示词及归一化转换，不包含整网和机器人执行。
+
+这些配置项仅覆盖策略和价值接口。原生 LTX 还需匹配 G2 的世界模型权重及 16 通道动作极值，不能把 Policy 的分位数当作 LTX 极值。Pelican 的在线条件预测、拆分画布和价值打分帧对齐仍需实现。

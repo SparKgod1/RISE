@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from openpi_value import transforms
-from openpi_value.policies import custom_agilex_policy, policy_config
+from openpi_value.policies import custom_agilex_policy, g2_rollout, policy_config
 from openpi_value.shared import g2, normalize
 from openpi_value.training import config, data_loader
 from scripts.compute_g2_norm_stats import compute, statistics
@@ -110,6 +110,34 @@ class G2Test(unittest.TestCase):
                 np.testing.assert_allclose(decoded, actions, atol=1e-6)
 
     @mock.patch("openpi_value.models.tokenizer.PaligemmaTokenizer")
+    def test_rollout_state_and_replay(self, tokenizer):
+        tokenizer.return_value.tokenize.return_value = (np.zeros(200, np.int32), np.ones(200, bool))
+        cfg = config.get_config("G2_Policy_offline_release")
+        stats = example_stats()
+        with mock.patch.object(type(cfg.data), "_load_norm_stats", return_value=stats):
+            dc = cfg.data.create(cfg.assets_dirs, cfg.model)
+        g2_rollout.check_stats(dc, stats)
+        with self.assertRaises(ValueError):
+            g2_rollout.check_stats(dc, {**stats, "state": stats["actions"]})
+
+        target = torch.zeros((2, 5, 16))
+        target[:, -1] = torch.arange(16) / 20 + 0.1
+        target[1, -1, 15] += 0.2
+        pose = g2_rollout.target_as_state(target, dc)
+        self.assertEqual(pose.shape, (2, 16))
+        self.assertTrue(torch.all(pose[:, 14] < 0))
+        self.assertGreater(pose[1, 15], pose[0, 15])
+        padded = torch.nn.functional.pad(pose, (0, 16))
+        replay = {"observation/state": padded, "action_advantage": torch.tensor([[1.0], [-1.0]])}
+        for name in cameras():
+            replay["observation/image_" + name] = torch.ones((2, 3, 8, 8))
+        model_inputs = g2_rollout.replay_inputs(dc, "stack", replay)
+        self.assertIs(model_inputs["state"], padded)
+        self.assertEqual(model_inputs["action_advantage"].tolist(), [10, 1])
+        np.testing.assert_array_equal(tokenizer.return_value.tokenize.call_args.args[1], pose[1])
+        self.assertTrue(model_inputs["image_mask"]["base_0_rgb"].all())
+
+    @mock.patch("openpi_value.models.tokenizer.PaligemmaTokenizer")
     def test_checkpoint_inference(self, tokenizer):
         # Exercise actual inference transforms with a fixed sample, without loading a model.
         tokenizer.return_value.tokenize.return_value = (np.zeros(200, np.int32), np.ones(200, bool))
@@ -134,6 +162,20 @@ class G2Test(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("RISE_G2_TEST_SAMPLE"), "requires a local joint16 snapshot and cached tokenizer")
 class RealSampleTest(unittest.TestCase):
+    def test_sequential_replay(self):
+        from openpi_value.training import episode_base_data_loader as episode
+
+        cfg = config.get_config("G2_Policy_offline_release")
+        dc = cfg.data.create(cfg.assets_dirs, cfg.model)
+        loader = episode.create_sequential_episode_data_loader(
+            dc, cfg.model, 50, 1, num_workers=0, framework="pytorch", shuffle_episodes=False, config=cfg
+        )
+        obs, _ = next(iter(loader))
+        prompt = g2_rollout.task_prompt(dc.repo_id)
+        tokens = g2_rollout.tokenize_states(dc, prompt, obs.state, obs.action_advantage_original)
+        self.assertTrue(torch.equal(tokens["tokenized_prompt"], obs.tokenized_prompt))
+        self.assertTrue(torch.equal(tokens["tokenized_prompt_mask"], obs.tokenized_prompt_mask))
+
     def test_real_batches_and_terminal_padding(self):
         stats = compute(Path(os.environ["RISE_G2_DATASET"]))
         for name in ("G2_Policy_offline_release", "G2_value_release",
