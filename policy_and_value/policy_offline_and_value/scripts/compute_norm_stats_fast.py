@@ -140,6 +140,8 @@ def create_torch_dataloader(
 
 def main(config_name: str, max_frames: int | None = None):
     config = _config.get_config(config_name)
+    if config.data.base_config and config.data.base_config.is_g2:
+        raise ValueError("Use scripts/compute_g2_norm_stats.py for unpadded G2 data")
     data_config: _config.LerobotCustomAgilexDataConfig = config.data.create(config.assets_dirs, config.model)
     new_data_transforms = transforms.Group(
                 inputs=[

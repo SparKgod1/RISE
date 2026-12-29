@@ -28,6 +28,7 @@ class Policy(BasePolicy):
         model: _model.BaseModel,
         *,
         rng: at.KeyArrayLike | None = None,
+        is_g2: bool = False,
         transforms: Sequence[_transforms.DataTransformFn] = (),
         output_transforms: Sequence[_transforms.DataTransformFn] = (),
         sample_kwargs: dict[str, Any] | None = None,
@@ -50,6 +51,7 @@ class Policy(BasePolicy):
             is_pytorch: Whether the model is a PyTorch model. If False, assumes JAX model.
         """
         self._model = model
+        self._is_g2 = is_g2
         
 
         self.transforms = transforms
@@ -64,7 +66,7 @@ class Policy(BasePolicy):
         self.set_advantage = getattr(model, 'set_advantage', 1.0)
         
         
-        if self.cfg_scale > 1.0:
+        if self.cfg_scale > 1.0 and not is_g2:
             self.tokenize_prompt =  _transforms.TokenizePrompt(
                                     _tokenizer.PaligemmaTokenizer(200),  # * Pi05
                                     discrete_state_input=True            # * Pi05
@@ -92,6 +94,7 @@ class Policy(BasePolicy):
         if 'obs' in obs:
             obs = obs['obs']
 
+        obs = obs.copy()
         obs_copy = obs.copy()
         
         for cam in obs["images"]:
@@ -113,7 +116,15 @@ class Policy(BasePolicy):
                 obs_copy['action_advantage'] = torch.tensor(-1.0)  # * -1 for uncond.
 
             inputs_uncond = inputs.copy()
-            updated_prompt = self.tokenize_prompt(obs_copy)
+            if self._is_g2:
+                # The unconditional branch must tokenize the same normalized joint16
+                # state as the conditional branch, including for a default prompt.
+                uncond = dict(obs)
+                if "action_advantage" in uncond:
+                    uncond["action_advantage"] = torch.tensor(-1.0)
+                updated_prompt = self._input_transform(uncond)
+            else:
+                updated_prompt = self.tokenize_prompt(obs_copy)
             updated_dict = {
                 "tokenized_prompt": updated_prompt["tokenized_prompt"],
                 "tokenized_prompt_mask": updated_prompt["tokenized_prompt_mask"],

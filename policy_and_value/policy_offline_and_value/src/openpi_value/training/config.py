@@ -5,6 +5,7 @@ from collections.abc import Sequence
 import dataclasses
 import difflib
 import logging
+import os
 import pathlib
 from typing import Any, Literal, Protocol, TypeAlias
 
@@ -18,6 +19,7 @@ from enum import auto
 import openpi_value.models.model as _model
 import openpi_value.models.pi0_config as pi0_config
 import openpi_value.models.tokenizer as _tokenizer
+from openpi_value.shared import g2
 import openpi_value.shared.download as _download
 import openpi_value.shared.normalize as _normalize
 import openpi_value.training.optimizer as _optimizer
@@ -95,6 +97,7 @@ class DataConfig:
 
     # If true, will use the LeRobot dataset task to define the prompt.
     prompt_from_task: bool = False
+    is_g2: bool = False
 
     # Only used for RLDS data loader (ie currently only used for DROID).
     rlds_data_dir: str | None = None
@@ -271,15 +274,23 @@ class LerobotCustomAgilexDataConfig(DataConfigFactory):
 
     @override
     def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
+        base = self.create_base_config(assets_dirs, model_config)
+        if base.is_g2:
+            if self.use_delta_joint_actions or model_config.action_dim < g2.DIM:
+                raise ValueError("G2 needs absolute actions and a model width of at least 16")
+            if base.norm_stats is not None:
+                base = dataclasses.replace(base, norm_stats=g2.prepare_stats(base.norm_stats))
+
         # Create data transforms for inputs and outputs
         data_transforms = _transforms.Group(
             inputs=[
                 custom_agilex_policy.CustomAgilexInputs(
                     action_dim=model_config.action_dim,
                     model_type=model_config.model_type,
+                    is_g2=base.is_g2,
                 )
             ],
-            outputs=[custom_agilex_policy.CustomAgilexOutputs()],
+            outputs=[custom_agilex_policy.CustomAgilexOutputs(robot_action_dim=g2.DIM if base.is_g2 else 14)],
         )
 
         # Apply delta action transform if enabled
@@ -295,7 +306,7 @@ class LerobotCustomAgilexDataConfig(DataConfigFactory):
         model_transforms = ModelTransformFactory(default_prompt=self.default_prompt)(model_config)
 
         return dataclasses.replace(
-            self.create_base_config(assets_dirs, model_config),
+            base,
             repack_transforms=self.repack_transforms,
             data_transforms=data_transforms,
             model_transforms=model_transforms,
@@ -758,6 +769,30 @@ _CONFIGS = [
 ]
 
 
+
+
+def _g2_config(base: TrainConfig) -> TrainConfig:
+    """Keep the release model and losses, replacing only the robot data contract."""
+    repack = base.data.repack_transforms.inputs[0]
+    # Both policy variants need the actual task, including during inference.
+    repack = dataclasses.replace(repack, structure={**repack.structure, "prompt": "prompt"})
+    data = dataclasses.replace(
+        base.data,
+        repo_id=str(pathlib.Path(os.getenv("RISE_G2_DATASET", "data/g2")).expanduser().resolve()),
+        assets=AssetsConfig(
+            assets_dir=os.getenv("RISE_G2_ASSETS", "data/norms"),
+            asset_id=g2.ASSET_ID,
+        ),
+        base_config=DataConfig(prompt_from_task=True, is_g2=True),
+        default_prompt=None,
+        use_delta_joint_actions=False,
+        repack_transforms=_transforms.Group(inputs=[repack]),
+    )
+    return dataclasses.replace(base, name=f"G2_{base.name}", data=data)
+
+
+_G2_BASES = {"Pi05_style_training", "Policy_offline_release", "value_release", "vis_value_release_joint_T"}
+_CONFIGS += [_g2_config(base) for base in _CONFIGS if base.name in _G2_BASES]
 
 
 if len({config.name for config in _CONFIGS}) != len(_CONFIGS):

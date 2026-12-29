@@ -8,6 +8,7 @@ import torch
 
 import openpi_value.models.model as _model
 import openpi_value.transforms as transforms
+from openpi_value.shared import g2
 
 @dataclasses.dataclass(frozen=True)
 class CustomAgilexInputs(transforms.DataTransformFn):
@@ -15,8 +16,8 @@ class CustomAgilexInputs(transforms.DataTransformFn):
 
     Expected inputs:
     - images: dict[name, img] where img is [channel, height, width]. name must be in EXPECTED_CAMERAS.
-    - state: [14]
-    - actions: [action_horizon, 14]
+    - state: [robot_action_dim] (14 for AgileX, 16 for G2)
+    - actions: [action_horizon, robot_action_dim]
     """
 
     # The action dimension of the model. Will be used to pad state and actions.
@@ -24,6 +25,7 @@ class CustomAgilexInputs(transforms.DataTransformFn):
 
     # Determines which model will be used.
     model_type: _model.ModelType = _model.ModelType.PI0
+    is_g2: bool = False
 
     # The expected cameras names. All input cameras must be in this set. Missing cameras will be
     # replaced with black images and the corresponding `image_mask` will be set to False.
@@ -66,10 +68,15 @@ class CustomAgilexInputs(transforms.DataTransformFn):
         if set(in_images) - set(self.EXPECTED_CAMERAS) - set(self.EXTRA_CAMERAS):
             raise ValueError(f"Expected images to contain {self.EXPECTED_CAMERAS}, got {tuple(in_images)}")
 
-        # Pad the proprioceptive input to the action dimension of the model
-        state = transforms.pad_to_dim(data["state"], self.action_dim)
-        # Ensure state has correct shape [batch_size, state_dim]
-        state = state.squeeze()
+        # G2 is normalized/tokenized in physical dimensions. PadStatesAndActions
+        # then zero-pads to the checkpoint width, after quantile normalization.
+        if self.is_g2:
+            state = g2.joint16(data["state"], "state").squeeze()
+            if state.ndim != 1:
+                raise ValueError("Expected one G2 state per sample")
+        else:
+            state = transforms.pad_to_dim(data["state"], self.action_dim).squeeze()
+            state = np.where(np.abs(state) > np.pi, 0, state)
 
         # Parse images to uint8 (H,W,C) since LeRobot automatically stores as float32 (C,H,W)
         images = {}
@@ -96,12 +103,6 @@ class CustomAgilexInputs(transforms.DataTransformFn):
             else:
                 raise ValueError(f"Camera {camera} not found in data")
 
-        # Create image mask based on available cameras
-
-        # filter unnormal state / action value, set to 0
-        state = np.where(state > np.pi, 0, state)
-        state = np.where(state < -np.pi, 0, state)
-
         inputs = {
             "image": images,
             "image_mask": image_masks,
@@ -110,16 +111,18 @@ class CustomAgilexInputs(transforms.DataTransformFn):
 
         # Add actions if present
         if "actions" in data:
-            actions = transforms.pad_to_dim(data["actions"], self.action_dim)
-            actions = np.where(actions > np.pi, 0, actions)
-            actions = np.where(actions < -np.pi, 0, actions)
+            if self.is_g2:
+                actions = np.atleast_2d(g2.joint16(data["actions"], "actions"))
+            else:
+                actions = transforms.pad_to_dim(data["actions"], self.action_dim)
+                actions = np.where(np.abs(actions) > np.pi, 0, actions)
             if mask_padding:
                 # Create action mask for padding
                 action_mask = np.ones_like(actions, dtype=bool)
                 action_mask[:, self.action_dim:] = False
                 inputs["action_mask"] = action_mask
             
-            inputs["actions"] = actions.squeeze()
+            inputs["actions"] = actions if self.is_g2 else actions.squeeze()
 
 
         if "prompt" in data:
@@ -191,6 +194,10 @@ class CustomAgilexInputs(transforms.DataTransformFn):
 class CustomAgilexOutputs(transforms.DataTransformFn):
     """Outputs for the CustomAgilex policy."""
 
+    robot_action_dim: int = 14
+
     def __call__(self, data: dict) -> dict:
-        # Return the first 14 dimensions of actions (13 joints + 1 gripper)
-        return {"actions": np.asarray(data["actions"][:, :14])} 
+        actions = np.asarray(data["actions"])
+        if actions.shape[-1] < self.robot_action_dim:
+            raise ValueError(f"Expected at least {self.robot_action_dim} action channels, got {actions.shape}")
+        return {"actions": actions[..., : self.robot_action_dim]}

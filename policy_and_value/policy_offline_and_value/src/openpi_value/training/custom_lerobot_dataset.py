@@ -32,6 +32,7 @@ from huggingface_hub import HfApi, snapshot_download
 from huggingface_hub.constants import REPOCARD_NAME
 from huggingface_hub.errors import RevisionNotFoundError
 
+from openpi_value.shared import g2
 from lerobot.common.constants import HF_LEROBOT_HOME
 from lerobot.common.datasets.compute_stats import aggregate_stats, compute_episode_stats
 from lerobot.common.datasets.image_writer import AsyncImageWriter, write_image
@@ -108,7 +109,11 @@ class LeRobotDatasetMetadata:
         check_version_compatibility(self.repo_id, self._version, CODEBASE_VERSION)
         self.tasks, self.task_to_task_index = load_tasks(self.root)
         self.episodes = load_episodes(self.root)
-        if self._version < packaging.version.parse("v2.1"):
+        # RSI103 exports LeRobot v2.1 without the optional per-episode statistics.
+        # RISE normalizes these local snapshots with its own joint16 assets.
+        if self.info.get("format") == g2.FORMAT and not (self.root / "meta/episodes_stats.jsonl").exists():
+            self.episodes_stats, self.stats = {}, {}
+        elif self._version < packaging.version.parse("v2.1"):
             self.stats = load_stats(self.root)
             self.episodes_stats = backward_compatible_episodes_stats(self.stats, self.episodes)
         else:
@@ -531,7 +536,7 @@ class CustomLeRobotDataset(torch.utils.data.Dataset):
         self.meta = LeRobotDatasetMetadata(self.repo_id, self.root, self.revision, force_cache_sync=force_cache_sync)
 
         # Filter out episodes with length < 100
-        min_episode_length = 100
+        min_episode_length = g2.MIN_EPISODE_LENGTH
         original_episodes = self.episodes
         if self.episodes is None:
             # If no episodes specified, filter all available episodes
@@ -565,8 +570,8 @@ class CustomLeRobotDataset(torch.utils.data.Dataset):
                 f"Please check your dataset or adjust the minimum episode length threshold."
             )
 
-        if self.episodes is not None and self.meta._version >= packaging.version.parse("v2.1"):
-            # * True, go here
+        self.stats = self.meta.stats
+        if self.episodes is not None and self.meta.episodes_stats and self.meta._version >= packaging.version.parse("v2.1"):
             episodes_stats = [self.meta.episodes_stats[ep_idx] for ep_idx in self.episodes]
             self.stats = aggregate_stats(episodes_stats)
 

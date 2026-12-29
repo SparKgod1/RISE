@@ -8,6 +8,7 @@ import jax.numpy as jnp
 import openpi_value.models.model as _model
 import openpi_value.policies.policy as _policy
 import openpi_value.shared.download as download
+from openpi_value.shared import g2
 from openpi_value.training import checkpoints as _checkpoints
 from openpi_value.training import config as _config
 import openpi_value.transforms as transforms
@@ -48,6 +49,8 @@ def create_trained_policy(
     # * ------------ Remove actions if present
     new_transform_dict = copy.deepcopy(repack_transforms.inputs[0].structure)
 
+    if default_prompt is not None:
+        new_transform_dict.pop("prompt", None)
     if "actions" in new_transform_dict:
         del new_transform_dict["actions"]
 
@@ -87,6 +90,9 @@ def create_trained_policy(
             )
 
 
+    if data_config.is_g2:
+        norm_stats = g2.prepare_stats(norm_stats)
+
     # Determine the device to use for PyTorch models
     if is_pytorch and pytorch_device is None:
         try:
@@ -98,6 +104,7 @@ def create_trained_policy(
 
     return _policy.Policy(
         model,
+        is_g2=data_config.is_g2,
         transforms=[
             *repack_transforms.inputs,
             transforms.InjectDefaultPrompt(default_prompt),

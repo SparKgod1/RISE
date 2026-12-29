@@ -2,6 +2,8 @@
 
 Run all below commands from `policy_and_value/policy_offline_and_value`.
 
+[G2 joint16 configuration, normalization and CPU checks](g2_policy_value.md)
+
 ## Available Release Configs
 
 The release registers these config names in `src/openpi_value/training/config.py`:

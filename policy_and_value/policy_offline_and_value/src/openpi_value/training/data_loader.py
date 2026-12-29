@@ -20,7 +20,8 @@ import random
 import openpi_value.models.model as _model
 import openpi_value.training.config as _config
 import openpi_value.transforms as _transforms
-from openpi_value.training.custom_lerobot_dataset import CustomLeRobotDataset, CustomMultiLeRobotDataset
+from openpi_value.shared import g2
+from openpi_value.training.custom_lerobot_dataset import CustomLeRobotDataset, CustomMultiLeRobotDataset, LeRobotDatasetMetadata
 from inspect import signature
 
 
@@ -200,6 +201,8 @@ def create_torch_dataset(
     """Create a dataset for training (supports multiple repo_ids)."""
     
     split=config.split
+    metadata_cls = LeRobotDatasetMetadata if data_config.is_g2 else lerobot_dataset.LeRobotDatasetMetadata
+    metadata_by_repo = {}
     
     # Automatically collect all kwargs accepted by CustomLeRobotDataset and override if present in config.
     from inspect import signature
@@ -241,7 +244,11 @@ def create_torch_dataset(
                 logging.warning("Skipping local dataset without metadata: %s", info_path)
                 continue
 
-        episodes = get_episodes(rid, split)
+        metadata = metadata_cls(rid)
+        metadata_by_repo[rid] = metadata
+        if data_config.is_g2:
+            g2.validate_info(metadata.info)
+        episodes = get_episodes(rid, split, metadata=metadata)
         if len(episodes) == 0:
             logging.warning("Skipping dataset with no episodes for split '%s': %s", split, rid)
             continue
@@ -256,7 +263,7 @@ def create_torch_dataset(
     if len(repo_ids) > 1:
         all_delta_timestamps = []
         for rid in repo_ids:
-            meta = lerobot_dataset.LeRobotDatasetMetadata(rid)
+            meta = metadata_by_repo[rid]
             delta_timestamps = {
                 key: [t / meta.fps for t in range(action_horizon)]
                 for key in data_config.action_sequence_keys
@@ -272,7 +279,7 @@ def create_torch_dataset(
     else:
         rid = repo_ids[0]
 
-        meta = lerobot_dataset.LeRobotDatasetMetadata(rid)
+        meta = metadata_by_repo[rid]
         delta_timestamps = {
             key: [t / meta.fps for t in range(action_horizon)]
             for key in data_config.action_sequence_keys
@@ -288,7 +295,7 @@ def create_torch_dataset(
 
     if data_config.prompt_from_task:
         if len(repo_ids) == 1:
-            dataset_meta = lerobot_dataset.LeRobotDatasetMetadata(repo_ids[0])
+            dataset_meta = metadata_by_repo[repo_ids[0]]
             dataset = TransformedDataset(
                 dataset, [_transforms.PromptFromLeRobotTask(dataset_meta.tasks)]
             )
@@ -305,7 +312,7 @@ def create_torch_dataset(
 # * it's possible to train on one task only, and val on another task only, which is not desired.
 
 # * One simple update is to train/val on all tasks without heldout tasks.
-def get_episodes(repo_id, split):
+def get_episodes(repo_id, split, *, metadata=None):
 
     assert split in ['all', 'train_tasks', 'val_tasks'], \
         f"Invalid split option: {split}. Choose from 'all', 'train_tasks', 'val_tasks'. heldout_tasks is deprecated."
@@ -315,10 +322,9 @@ def get_episodes(repo_id, split):
         if not os.path.isfile(info_path):
             raise FileNotFoundError(f"Local dataset metadata not found: {info_path}")
 
-    dataset_meta = lerobot_dataset.LeRobotDatasetMetadata(repo_id)
-
-
-    episodes_meta = dataset_meta.episodes
+    if metadata is None:
+        metadata = lerobot_dataset.LeRobotDatasetMetadata(repo_id)
+    episodes_meta = metadata.episodes
 
     # Step 1: Group episodes by task (assuming episodes have a "tasks" field)
     task_to_episodes = {}
@@ -375,6 +381,8 @@ def get_episodes(repo_id, split):
 def transform_dataset(dataset: Dataset, data_config: _config.DataConfig, *, skip_norm_stats: bool = False) -> Dataset:
     """Transform the dataset by applying the data transforms."""
     norm_stats = None
+    if data_config.is_g2 and (skip_norm_stats or data_config.norm_stats is None):
+        raise ValueError("G2 requires joint16 normalization from scripts/compute_g2_norm_stats.py")
     if data_config.repo_id != "fake" and not skip_norm_stats:
         if data_config.norm_stats is None:
             raise ValueError(
