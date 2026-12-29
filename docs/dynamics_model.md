@@ -1,5 +1,7 @@
 # Dynamics Model
 
+For Pelican-Sim 1.0 and G2 data, see [Pelican fine-tuning](../dynamics/pelican/README.md). The instructions below cover the native RISE model.
+
 ```
 cd RISE/dynamics/dynamics_model 
 # Navigate to the dynamics model directory before running the following commands
