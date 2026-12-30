@@ -8,6 +8,31 @@ Use the [G2 bowl data preparation guide](../dynamics/pelican/BOWLS.md) and [sing
 
 Mean training loss on rank 0 fell from 0.0609 over steps 1–20 to 0.0255 over steps 181–200. The run logged no decoding retries. The checkpoint matched all 3,142 initial model and EMA keys. Four sampled action matrices changed, and the optimizer, scheduler and trainer each reported step 200. Held-out video quality, policy performance and resuming training remain untested.
 
+### Single-node throughput test
+
+[The G2 benchmark](../dynamics/pelican/speed_bowls.py) starts each profile from the same Pelican-Sim 1.0 initialization. Run from the RISE root inside the offline training image. Use a new persistent `OUTPUT` for logs and training checkpoints, and a separate, new `SCRATCH` directory on node-local storage. Reserve about 420 GB locally for cached inputs, weights and temporary trial checkpoints, and about 950 GB of shared storage for the 10k run.
+
+```bash
+/opt/venv/bin/python -Bu -m dynamics.pelican.speed_bowls \
+  --data "$DATA/episodes.jsonl" --init "$INIT_ITER" \
+  --vae "$WAN_VAE" --reason "$COSMOS_REASON" --extra-python "$EXTRA_PYTHON" \
+  --output "$OUTPUT" --scratch "$SCRATCH" --train-10000
+```
+
+Omit `--train-10000` to run only the three timing trials. They still perform real optimizer updates. On one 8×H200 node, each trial used FSDP across eight GPUs, one 13-frame window per GPU, the same 1,532-clip split, and strides 1, 2 and 4 with probabilities 0.5, 0.3 and 0.2 when all strides fit. Changing the worker count can change the exact random windows. All profiles used the original compressed videos and action arrays.
+
+Each profile ran 49 steps. Timing includes data loading and optimization for steps 9–48 (320 windows). The first eight steps and the checkpoint write on step 49 are excluded. The timing exclusion is independent of the optimizer's 100-step warmup.
+
+| Data source | Workers per GPU | Prefetch per worker | Selective activation checkpointing | Mean s/step | P95 s/step | Windows/s |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| Shared storage | 1 | 1 | On | 2.564 | 3.61 | 3.12 |
+| Node cache | 4 | 2 | On | 2.301 | 3.42 | 3.48 |
+| Node cache | 4 | 2 | Off | 1.406 | 2.06 | 5.69 |
+
+The fastest profile kept intermediate activations for backward computation. Peak sampled memory use per GPU rose from about 69.5 GiB to 99.7 GiB. The cache and loader changes were tested together, so the first comparison cannot isolate their individual effects. These are short-run results on this hardware.
+
+The launcher records timings in `benchmarks.jsonl` and the chosen profile in `selection.json`. It requires at least two successful trials. The production run reloads the original initialization and starts at step zero. It writes `train/node.log` and a full checkpoint every 1,000 steps under `train/pelican_sim/finetune/g2-mv/checkpoints/`. The node cache is temporary. The shared source manifest and initialization remain available after the job exits.
+
 ## Native RISE training
 
 ```
