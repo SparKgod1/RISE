@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pelican · G2 叠碗训练 Loss</title>
+<style>
+:root{color-scheme:dark;--bg:#101217;--card:#191c24;--line:#303340;--muted:#a3adbf;--ink:#f1f3fa;--mint:#73dfbe;--violet:#b4a0ff;--gold:#f4bd78}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 system-ui,"Noto Sans SC",sans-serif;background:var(--bg);color:var(--ink);font-variant-numeric:tabular-nums}
+main{width:min(1180px,94%);margin:34px auto 60px}header,.row,.tools,.legend,.title{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+header,.title{justify-content:space-between}h1,h2,p{margin:0}h1{font-size:clamp(24px,3vw,35px);letter-spacing:-.04em}h2{font-size:16px}
+small,p,label,.legend,footer,.badge{color:var(--muted);font-size:13px}header p{margin-top:6px}
+@media(max-width:560px){header{gap:5px}.badge{padding:3px 9px;font-size:11px}.tools{font-size:12px!important}.tools label{font-size:12px}header p{font-size:12px}}
+.badge{border:1px solid var(--line);border-radius:24px;padding:7px 14px}.badge:before{display:inline-block;content:"";border-radius:100%;width:7px;height:7px;background:var(--gold);margin-right:9px}
+.live:before{background:var(--mint)}.row{margin:22px 0 0;padding:16px 0;gap:18px 4%;border-top:1px solid var(--line)}
+.row strong{font-size:22px;display:block;font-weight:600}.row>div:first-child{margin-right:auto}.mint{color:var(--mint)}.violet{color:var(--violet)}
+.track{height:4px;border-radius:3px;overflow:hidden;background:#2b2d39}.track div{background:var(--mint);height:100%;transition:width .4s;width:0}
+.tools{margin:20px 0 12px;gap:9px 16px}.tools small{margin-left:auto}
+select,button{font:inherit;color:var(--ink);padding:6px 8px;border-radius:6px;border:1px solid #3a3e4b;background:var(--card);cursor:pointer}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:17px 20px;margin-top:12px;min-width:0}
+.legend{gap:15px;font-size:12px}.legend span:before{content:"";display:inline-block;width:15px;height:3px;margin:0 6px 3px 0;background:currentColor}
+.legend .gold:before{width:1px;height:11px;margin-bottom:0}.gold{color:var(--gold)}.plot{position:relative;height:clamp(290px,39vh,455px);margin:10px 0 2px}
+canvas{display:block;width:100%;height:100%;cursor:crosshair;touch-action:pan-y}
+.tip{background:#0e1017f5;position:absolute;pointer-events:none;white-space:pre-line;line-height:1.8;border:1px solid #484c59;box-shadow:0 4px 15px #0004;padding:9px 13px;border-radius:8px;font-size:12px}
+.grid{display:grid;gap:14px;grid-template-columns:1.6fr 1fr}.grid .plot{height:202px}
+table{width:100%;border-collapse:collapse;text-align:right;font-size:13px;margin-top:9px}th,td{padding:8px 3px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:400}th:first-child,td:first-child{text-align:left}.scroll{max-height:222px;overflow:auto}footer{padding-top:15px}
+@media(max-width:780px){.grid{grid-template-columns:1fr;gap:0}.row>div{width:46%}.row strong{font-size:18px}.row{gap:11px 4%;padding:11px 0;margin-top:12px}.row>div:first-child{width:100%}.tools small{margin-left:0}section{padding:14px 10px}main{margin-top:20px}.legend{gap:9px}}
+</style>
+<main>
+<header><div><h1>Pelican · G2 叠碗训练 Loss</h1>
+<p>三视角世界模型微调　/　真机 + 仿真　/　8 × H200　/　<span id="job"></span></p></div>
+<div id="status" class="badge" role="status">正在读取训练日志</div></header>
+<div class="row">
+<div><small>已记录步数</small><strong id="progress">—</strong></div>
+<div><small>最新 Loss</small><strong id="latest" class="violet">—</strong></div>
+<div><small>近 10 个记录点均值</small><strong id="average" class="mint">—</strong></div>
+<div><small>每步耗时</small><strong id="speed">—</strong></div>
+<div><small>已保存权重</small><strong id="saved">—</strong></div>
+</div><div class="track"><div id="bar"></div></div>
+<div class="tools">
+<label>训练区间　<select id="range"><option value="0">全部步数</option><option value="1000">最近 1,000 步</option><option value="500">最近 500 步</option><option value="200">最近 200 步</option></select></label>
+<label>纵轴　<select id="scale"><option value="auto">自动</option><option value="zero">从零开始</option><option value="log">对数</option></select></label>
+<label>曲线　<select id="series"><option value="both">原值和均线</option><option value="mean">只看均线</option><option value="raw">只看原值</option></select></label>
+<small id="sync"></small></div>
+<section><div class="title"><h2>训练损失</h2><div class="legend"><span class="violet">原始 Loss</span><span class="mint">10 点移动平均</span><span class="gold">保存步</span></div></div>
+<div class="plot"><canvas id="loss" aria-label="按训练步数绘制的损失变化"></canvas><div class="tip" hidden></div></div>
+<p id="note">等待训练记录</p></section>
+<div class="grid">
+<section><div class="title"><h2>每步耗时</h2><small>秒 / step · 排除首步初始化</small></div><div class="plot"><canvas id="seconds" aria-label="每步耗时"></canvas><div class="tip" hidden></div></div></section>
+<section><div class="title"><h2>检查点</h2><small>保存时的训练 Loss</small></div><div class="scroll"><table><thead><tr><th>Step</th><th>时间</th><th>Loss</th><th>10 点均值</th></tr></thead><tbody id="markers"></tbody></table></div></section></div>
+<footer>数据来自 Pelican 训练日志，常规阶段每 25 步记录一次。曲线只连接已记录的点，移动平均按最近 10 个记录点计算。每分钟增量读取，权重进度以保存标记为准。</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id), fmt=n=>n.toLocaleString('en-US'), number=n=>n==null?'—':n.toFixed(4);
+const clock=s=>new Date(s).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+let data, points=[], visible=[], lastAdvance=Date.now();
+function plot(id){
+ const canvas=$(id),ctx=canvas.getContext('2d'),tip=canvas.nextElementSibling;
+ tip.hidden=true;
+ const w=canvas.clientWidth,h=canvas.clientHeight,r=window.devicePixelRatio||1;
+ canvas.width=w*r;canvas.height=h*r;ctx.scale(r,r);
+ const loss=id==='loss', log=loss&&$('scale').value==='log', fields=loss?({raw:['loss'],mean:['mean'],both:['loss','mean']})[$('series').value]:['seconds'];
+ const pts=loss?visible:visible.filter(p=>p.step>1);
+ const ok=v=>Number.isFinite(v)&&(!log||v>0), transform=v=>log?Math.log10(v):v;
+ const values=pts.flatMap(p=>fields.map(k=>p[k])).filter(ok).map(transform);
+ if(!values.length)return;
+ const l=loss?58:43,t=15,b=h-32,right=w-18,low=pts[0].step,high=pts.at(-1).step;
+ const min=Math.min(...values),max=Math.max(...values),pad=Math.max((max-min)*.08,log ? .005 : .0001);
+ const y0=log?min-pad:loss&&$('scale').value==='zero'?0:Math.max(0,min-pad),y1=max+pad;
+ const x=s=>l+(s-low)/Math.max(1,high-low)*(right-l),y=v=>b-(transform(v)-y0)/(y1-y0)*(b-t);
+ function line(x1,y1,x2,y2,color){ctx.strokeStyle=color;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke()}
+ ctx.font='12px system-ui';ctx.fillStyle='#a3adbf';ctx.textAlign='right';
+ const count=loss?5:4;
+ for(let i=0;i<=count;i++){const yy=b-(b-t)*i/count,v=y0+(y1-y0)*i/count;
+ line(l,yy,right,yy,'#313642');ctx.fillText((log?10**v:v).toFixed(loss?4:2),l-8,yy+4)}
+ const rawTick=(high-low)/Math.max(2,Math.floor((right-l)/85)),pow=10**Math.floor(Math.log10(Math.max(rawTick,1)));
+ const tick=pow*[1,2,2.5,5,10].find(v=>v*pow>=rawTick);
+ ctx.textAlign='center';
+ for(let s=Math.ceil(low/tick)*tick;s<=high;s+=tick)ctx.fillText(fmt(s),x(s),b+22);
+ for(let s=data.interval;s<=Math.min(high,data.saved);s+=data.interval)if(s>=low){
+ ctx.setLineDash([4,5]);line(x(s),t,x(s),b,'#f4bd7899');ctx.setLineDash([])}
+ fields.forEach(k=>{
+ const color={loss:'#b4a0ff',mean:'#73dfbe',seconds:'#86b6ff'}[k];
+ ctx.lineWidth=k==='mean'?2.8:1.6;ctx.strokeStyle=color;ctx.lineJoin='round';ctx.beginPath();let start=true;
+ for(const p of pts){if(!ok(p[k])){start=true;continue}
+ if(start)ctx.moveTo(x(p.step),y(p[k]));else ctx.lineTo(x(p.step),y(p[k]));start=false}ctx.stroke();
+ ctx.fillStyle=color;for(const p of pts)if(ok(p[k])&&(pts.length<160||p===pts.at(-1))){
+ ctx.beginPath();ctx.arc(x(p.step),y(p[k]),p===pts.at(-1)?4:1.8,0,Math.PI*2);ctx.fill()}
+ });
+ const chart=ctx.getImageData(0,0,canvas.width,canvas.height);
+ canvas.onpointermove=e=>{
+ const px=e.clientX-canvas.getBoundingClientRect().left;
+ const p=pts.reduce((a,c)=>Math.abs(x(c.step)-px)<Math.abs(x(a.step)-px)?c:a);
+ ctx.putImageData(chart,0,0);line(x(p.step),t,x(p.step),b,'#bfc6dc90');
+ tip.textContent='Step '+fmt(p.step)+'   ·   '+p.time.slice(6)+'\nLoss    '+number(p.loss)+'\n10 点均值    '+number(p.mean)+'\n耗时    '+p.seconds.toFixed(2)+' s';
+ tip.hidden=false;tip.style.left=Math.max(0,x(p.step)+(x(p.step)+tip.offsetWidth+18>w?-tip.offsetWidth-10:10))+'px';tip.style.top='14px';
+ };
+ canvas.onpointerleave=()=>{ctx.putImageData(chart,0,0);tip.hidden=true};
+}
+function draw(){
+ if(!points.length)return;
+ const end=points.at(-1),span=+$('range').value;
+ visible=points.filter(p=>!span||p.step>=end.step-span);
+ $('note').textContent='Step '+fmt(visible[0].step)+' – '+fmt(end.step)+'　·　'+visible.length+' 个记录点　·　节点日志 '+end.time+'';
+ plot('loss');plot('seconds');
+}
+function render(d){
+ const last=d.points.at(-1);
+ // The node clock can drift. Only compare timestamps measured on the dashboard host.
+ if(last?.step!==data?.points.at(-1)?.step) lastAdvance=Date.now();
+ const stale=Date.now()-lastAdvance>300000;
+ data=d;$('job').textContent=d.job;
+ const complete=last?.step>=d.total&&d.saved>=d.total;
+ $('status').textContent=d.error?'读取异常 · 保留上次记录':complete?'已完成保存':!last?'正在读取训练日志':stale?'5 分钟未收到新步数':'自动刷新中';
+ $('status').className='badge'+(!stale&&!d.error&&last?' live':'');
+ if(!last)return;
+ $('sync').textContent='本机读取 '+clock(d.checked)+'　·　每分钟刷新';
+ points=d.points.map((p,i)=>{
+ const window=d.points.slice(Math.max(0,i-9),i+1);
+ return {...p,mean:window.length<10||window.some(v=>v.loss==null)?null:window.reduce((sum,v)=>sum+v.loss,0)/10}
+ });
+ const end=points.at(-1),pct=100*end.step/d.total;
+ $('progress').textContent=fmt(end.step)+' / '+fmt(d.total)+'  ·  '+pct.toFixed(2).replace(/0$/,'')+'%';
+ $('bar').style.width=Math.min(pct,100)+'%';
+ $('latest').textContent=end.loss==null?'非有限值':number(end.loss);
+ $('average').textContent=number(end.mean);$('speed').textContent=end.seconds.toFixed(2)+' s';
+ $('saved').textContent=d.saved?'Step '+fmt(d.saved):'—';
+ $('markers').replaceChildren();
+ for(const p of points.filter(p=>p.step<=d.saved&&p.step%d.interval===0).reverse()){
+ const tr=$('markers').insertRow();for(const v of [fmt(p.step),p.time.slice(6),number(p.loss),number(p.mean)])tr.insertCell().textContent=v
+ }
+ draw()
+}
+async function refresh(){
+ try{const d=await (await fetch('/api',{cache:'no-store'})).json();render(d)}
+ catch(e){$('status').className='badge';$('status').textContent='连接异常 · 正在重试';console.error(e)}
+ setTimeout(refresh,points.length?30000:3000)
+}
+for(const el of document.querySelectorAll('select'))el.onchange=draw;
+window.onresize=draw;refresh();
+</script>
+</html>
