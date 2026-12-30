@@ -1,6 +1,14 @@
 # Dynamics Model
 
-For Pelican-Sim 1.0 and G2 data, see [Pelican fine-tuning](../dynamics/pelican/README.md). The instructions below cover the native RISE model.
+For Pelican-Sim 1.0 and G2 data, see [Pelican fine-tuning](../dynamics/pelican/README.md).
+
+## G2 bowl fine-tuning with Pelican-Sim 1.0
+
+Use the [G2 bowl data preparation guide](../dynamics/pelican/BOWLS.md) and [single-node launcher](../dynamics/pelican/train_node.py). A 200-step run from the released EMA weights used the three-view training set of 391 real and 1,141 simulated clips. Each of eight H200 GPUs sampled one 13-frame window per step. The global batch was eight windows. The optimizer warmed up for 100 steps, then decayed the learning rate over the remaining 100 steps.
+
+Mean training loss on rank 0 fell from 0.0609 over steps 1–20 to 0.0255 over steps 181–200. The run logged no decoding retries. The checkpoint matched all 3,142 initial model and EMA keys. Four sampled action matrices changed, and the optimizer, scheduler and trainer each reported step 200. Held-out video quality, policy performance and resuming training remain untested.
+
+## Native RISE training
 
 ```
 cd RISE/dynamics/dynamics_model 
