@@ -58,3 +58,20 @@ python3 -B dynamics/pelican/train.py --data "${data:?}" --steps "${STEPS:?}" \
 1. 在训练节点完成 DCP 初始化、整网损失和优化器更新、检查点保存与恢复，检查保留轨迹上的视频误差。
 2. 用保留轨迹验证在线一步跟踪近似和被动指节投影，尤其是接触阶段。
 3. [G2 策略和价值模型](../../docs/g2_policy_value.md)已支持离线 16 维动作与归一化。正式评估需要配套的 G2 Policy、Value 和三视角 Pelican 权重。
+
+## 在单个 HPC 容器内运行
+
+[train_node.py](train_node.py) 直接调用镜像内的 Pelican-Sim1.0 并使用单机 torchrun。适用于已分配 GPU 的离线训练容器，无需嵌套 Docker。运行前将转换清单里的所有绝对路径改为训练节点可见的路径。使用原始 EMA、Wan VAE 和完整的 Cosmos-Reason1-7B 快照。后者同时用于视频条件文本编码器和离线 Qwen 分词器。示例从 RISE 根目录执行。
+
+```bash
+node=(/opt/venv/bin/python -B dynamics/pelican/train_node.py
+  --data "$EPISODES" --ema "$PELICAN_EMA" --vae "$WAN_VAE"
+  --reason "$COSMOS_REASON" --nproc 8)
+if [[ -n "${EXTRA_PYTHON:-}" ]]; then node+=(--extra-python "$EXTRA_PYTHON"); fi
+"${node[@]}" --output "$NEW_RUN/config_check" --dry-run
+"${node[@]}" --output "$NEW_RUN/train" --steps 4
+```
+
+默认上游路径为 `/wm/pel`，可用 `--pelican` 指定。镜像 `rise-dynamics:smoke-b62b397bf21a` 的 `/wm/flash` 含 FlashAttention 2.6.3，需用 `--extra-python` 补充同一 Torch 2.6.0+cu126 / Python 3.12 环境的 Transformer Engine 1.12.0 及其 Torch、CUDA 扩展。上游配置导入时也会检测可见 GPU。每次指定新的输出目录，避免隐式恢复。完整检查点与初始 DCP 需要数百 GB 空间。
+
+默认 13 帧三视角、每卡 1 个窗口、全参数更新，禁用在线下载和 W&B 联网。训练日志在 `train/node.log`，模型与训练状态在 `train/pelican_sim/finetune/g2-mv/checkpoints`。短跑在目标步保存一次，超过 1000 步还会做间隔保存。入口检查 latest 指针、模型、优化器、调度器和训练器的 DCP 元数据与分片。该检查仅验证文件结构。使用短跑判断流程能否执行，模型效果需要更长训练与独立的验证集。

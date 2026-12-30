@@ -181,3 +181,6 @@ visualizations_legacy/
 genie-envisioner/
 
 lerobot/
+
+# Private IAII deployment mapping and transfer receipts
+.iaii/
