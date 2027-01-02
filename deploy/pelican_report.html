@@ -104,10 +104,31 @@ function draw(){
  }
 }
 function play(){movie.play().catch(()=>set('toggle','播放'))}
+let playingUrl, revision=0;
+async function loadVideo(url){
+ const request=++revision;
+ movie.pause();
+ if(playingUrl){URL.revokeObjectURL(playingUrl);playingUrl=null}
+ try{
+  // The local HTTP server may not support byte ranges. Buffer one short clip to allow seeking.
+  let src=url;
+  if(location.protocol!=='file:'){
+   const response=await fetch(url);
+   if(!response.ok)throw new Error('Cannot load video');
+   const blob=await response.blob();
+   if(request!==revision)return;
+   playingUrl=URL.createObjectURL(blob);src=playingUrl
+  }
+  movie.src=src;
+  movie.playbackRate=+$('rate').value;
+  play()
+ }catch(e){
+  if(request===revision)set('meta','视频读取失败，请用上方链接打开原视频。')
+ }
+}
 function change(index){
  const i=(index+clips.length)%clips.length;
- $('clip').selectedIndex=i;active=clips[i];movie.src=active.video;$('mp4').href=active.video;
- movie.playbackRate=+$('rate').value;
+ $('clip').selectedIndex=i;active=clips[i];$('mp4').href=active.video;
  set('meta',active.uuid+'　·　原始帧 '+active.frame_ids[0]+' – '+active.frame_ids.at(-1)+'　·　左至右为真值、'+models.slice(0,-1).map(n=>data.labels[n]).join('、'));
  $('detail').replaceChildren();
  for(const [v,name] of Object.entries(cameras)){
@@ -118,7 +139,7 @@ function change(index){
    if(value===Math.min(...values))cell.className='accent'
   }
  }
- play()
+ loadVideo(active.video)
 }
 function choose(d){
  domain=d;clips=data.clips.filter(x=>x.domain===domain);
@@ -140,7 +161,7 @@ movie.onpause=()=>set('toggle','播放');movie.onplay=()=>set('toggle','暂停')
 movie.onseeked=draw;movie.onloadeddata=draw;movie.ontimeupdate=draw;
 movie.onerror=()=>set('meta','浏览器无法解码视频，请用上方链接打开原视频。');
 if(movie.requestVideoFrameCallback){
- const redraw=()=>{draw();movie.requestVideoFrameCallback(redraw)};movie.requestVideoFrameCallback(redraw)
+ const redraw=()=>{if(!movie.paused)draw();movie.requestVideoFrameCallback(redraw)};movie.requestVideoFrameCallback(redraw)
 }
 choose('real');
 </script>
