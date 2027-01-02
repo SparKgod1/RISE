@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pelican · G2 叠碗验证</title>
+<style>
+:root{color-scheme:dark;--base:#0f1218;--panel:#181d26;--border:#303846;--muted:#adb8ca;--text:#f4f6fb;--green:#79e2ba;--violet:#bea8fa}
+*{box-sizing:border-box}
+body{margin:0;background:var(--base);color:var(--text);font:14px/1.6 system-ui,"Noto Sans SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1360px;margin:auto;padding:34px 3% 60px}
+header,.tools,.switch,.row,.controls{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1,h2,p{margin:0}
+h1{font-size:clamp(25px,4vw,37px);letter-spacing:-.04em}
+h2{font-size:17px}
+p,small,label,footer{color:var(--muted);font-size:13px}
+a{color:var(--green);text-decoration:none}
+section{margin:16px 0;padding:19px;border:1px solid var(--border);border-radius:14px;background:var(--panel)}
+button,select{font:inherit;color:var(--text);background:#222a37;border:1px solid #414c5f;border-radius:7px;padding:7px 12px;cursor:pointer;max-width:100%}
+button[aria-pressed=true]{background:var(--green);border-color:var(--green);color:#0c1a1b;font-weight:650}
+.tools{margin-top:24px}.switch,.controls{justify-content:flex-start;gap:8px}
+.tools a{margin-left:15px}.controls{margin:13px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin:14px 0 8px}
+.score{display:grid;grid-template-columns:85px 1fr 78px;align-items:center;gap:10px;margin:7px 0;font-size:13px}
+.track{height:10px;border-radius:6px;overflow:hidden;background:#282f3b}
+.bar{height:100%;border-radius:6px;background:#748097}
+.base{background:#bea8fa}.best{background:var(--green)}.other{background:#89b7fc}
+strong{text-align:right}h3{margin:5px 0 12px;font-size:14px}
+video{width:100%;display:block;border-radius:8px;background:#10131b;aspect-ratio:2560/524}
+.report{overflow:auto}table{width:100%;border-collapse:collapse;text-align:right;font-size:13px;white-space:nowrap}
+th,td{padding:10px;border-bottom:1px solid var(--border)}
+th{color:var(--muted);font-weight:500}td:first-child,th:first-child{text-align:left}
+.accent{color:var(--green)}.sub{margin-top:10px}
+#frame{flex:auto;min-width:110px;accent-color:var(--green)}
+#meta{overflow-wrap:anywhere}#clip{font:13px monospace}
+#focus{border-radius:6px;max-width:100%;background:#11141a}
+[hidden]{display:none!important}
+@media(max-width:730px){.grid{grid-template-columns:1fr;gap:8px}section{padding:12px}main{padding-top:20px}.controls{gap:5px}.tools a{margin-left:0;margin-right:14px}.score{font-size:12px}.row{gap:6px}}
+</style>
+<main>
+<header><div><h1>Pelican · G2 叠碗验证</h1>
+<p id="scope"></p></div><div class="switch"><button id="real">真机</button><button id="sim">仿真</button></div></header>
+<div class="tools">
+<label>汇总视角　<select id="view"><option value="all">三视角等权</option><option value="cam_high">头部</option><option value="cam_left_wrist">左腕</option><option value="cam_right_wrist">右腕</option></select></label>
+<div><a href="summary.csv" download>汇总 CSV</a><a href="per_view.csv" download>逐视角 CSV</a></div>
+</div>
+<section><div class="row"><h2 id="sample"></h2><p>每个片段采用相同的首帧、关节轨迹和随机种子</p></div>
+<div class="grid"><div><h3>平均绝对误差　MAE ↓</h3><div id="mae"></div></div>
+<div><h3>峰值信噪比　PSNR ↑</h3><div id="psnr_db"></div></div></div>
+<p id="wins"></p></section>
+<section><div class="row"><h2>同步视频对比</h2><a id="mp4" target="_blank" rel="noopener">打开原视频 ↗</a></div>
+<div class="controls"><select aria-label="验证片段" id="clip"></select><button id="prev">上一条</button><button id="next">下一条</button>
+<select aria-label="视频画面" id="crop"><option value="0">三视角</option><option value="1">头部放大</option><option value="2">左腕放大</option><option value="3">右腕放大</option></select>
+<select aria-label="播放速度" id="rate"><option value=".25">0.25×</option><option value=".5" selected>0.5×</option><option value="1">原速</option></select></div>
+<video id="movie" muted loop playsinline controls></video><canvas hidden id="focus"></canvas>
+<div class="controls"><button id="toggle">暂停</button><input aria-label="逐帧查看" type="range" id="frame" min="0" max="12" value="0"><span id="position"></span></div>
+<p id="meta"></p>
+<div class="report"><table><thead><tr id="columns"></tr></thead><tbody id="detail"></tbody></table></div>
+<p class="sub">每条片段选择双臂关节首尾位移最大的窗口。窗口内第 0 帧为输入，后续 12 帧参与打分。表内为本片段各视角的 MAE，越低越好。</p>
+</section>
+<footer>使用记录的关节状态和投影骨架作为条件，模型看不到后续 RGB 图像。重复首帧基线用于衡量静态场景对分数的影响。汇总先计算每个视角的误差，再对视角和片段等权平均。PSNR 在各片段、各视角分别计算后取均值。结果仅衡量给定动作的视频预测，不代表实际叠碗成功率。</footer>
+</main>
+<script>
+const data=/*REPORT_DATA*/null;
+const $=id=>document.getElementById(id), set=(id,t)=>$(id).textContent=t;
+const movie=$('movie'), canvas=$('focus'), ctx=canvas.getContext('2d');
+const cameras={cam_high:'头部',cam_left_wrist:'左腕',cam_right_wrist:'右腕'};
+const models=Object.keys(data.clips[0].scores),last=models.at(-2);
+let domain='real',clips=[],active;
+set('scope',data.clips.length+' 个片段　/　'+data.fps+' Hz　/　预测 '+(12/data.fps)+' 秒　/　35 步采样');
+function scores(){
+ const rows=data.stats.filter(r=>r.domain===domain&&r.view===$('view').value);
+ const final=rows.find(r=>r.model===last);
+ set('sample',(domain==='real'?'真机':'仿真')+' · '+final.clips+' 个片段，来自 '+final.recordings+(domain==='real'?' 次录制':' 条轨迹'));
+ for(const key of ['mae','psnr_db']){
+  const max=Math.max(...rows.map(r=>r[key]));
+  $(key).replaceChildren();
+  for(const r of rows){
+   const row=document.createElement('div');row.className='score';
+   row.innerHTML='<span></span><div class="track"><div class="bar"></div></div><strong></strong>';
+   row.firstChild.textContent=data.labels[r.model];
+   const bar=row.querySelector('.bar');
+   bar.style.width=(100*r[key]/max)+'%';
+   if(r.model!=='Repeat anchor')bar.classList.add(r.model===last?'best':r.model==='Pretrained'?'base':'other');
+   row.lastChild.textContent=r[key].toFixed(2)+(key==='mae'?'':' dB');
+   $(key).append(row)
+  }
+ }
+ set('wins',data.labels[last]+'的 MAE 在 '+final['wins_vs_Pretrained']+'/'+final.clips+' 条中低于预训练模型，在 '+final['wins_vs_Repeat anchor']+'/'+final.clips+' 条中低于重复首帧。')
+}
+function draw(){
+ if(!active||movie.readyState<2)return;
+ const n=Math.min(12,Math.floor(movie.currentTime*data.fps));
+ $('frame').value=n;
+ set('position','帧 '+n+' / 12　'+(n/data.fps).toFixed(2)+' s');
+ const crop=+$('crop').value;
+ if(!crop)return;
+ const [sx,sy,w,h]=[[0,0,0,0],[0,44,640,320],[0,364,320,160],[320,364,320,160]][crop];
+ const cols=2,rows=Math.ceil(models.length/cols);
+ if(canvas.width!==1280||canvas.height!==364*rows){canvas.width=1280;canvas.height=364*rows}
+ for(let i=0;i<models.length;i++){
+  const x=(i%cols)*640,y=Math.floor(i/cols)*364;
+  ctx.drawImage(movie,i*640,0,640,44,x,y,640,44);
+  ctx.drawImage(movie,i*640+sx,sy,w,h,x,y+44,640,320)
+ }
+}
+function play(){movie.play().catch(()=>set('toggle','播放'))}
+function change(index){
+ const i=(index+clips.length)%clips.length;
+ $('clip').selectedIndex=i;active=clips[i];movie.src=active.video;$('mp4').href=active.video;
+ movie.playbackRate=+$('rate').value;
+ set('meta',active.uuid+'　·　原始帧 '+active.frame_ids[0]+' – '+active.frame_ids.at(-1)+'　·　左至右为真值、'+models.slice(0,-1).map(n=>data.labels[n]).join('、'));
+ $('detail').replaceChildren();
+ for(const [v,name] of Object.entries(cameras)){
+  const tr=$('detail').insertRow();tr.insertCell().textContent=name;
+  const values=models.map(k=>active.scores[k][v].mae);
+  for(const value of values){
+   const cell=tr.insertCell();cell.textContent=value.toFixed(2);
+   if(value===Math.min(...values))cell.className='accent'
+  }
+ }
+ play()
+}
+function choose(d){
+ domain=d;clips=data.clips.filter(x=>x.domain===domain);
+ for(const id of ['real','sim'])$(id).setAttribute('aria-pressed',String(d===id));
+ $('clip').replaceChildren(...clips.map((r,i)=>new Option((i+1)+' / '+clips.length+' · '+r.uuid)));
+ scores();change(0)
+}
+for(const m of ['当前片段 MAE',...models.map(n=>data.labels[n])]){
+ const th=document.createElement('th');th.textContent=m;$('columns').append(th)
+}
+$('real').onclick=()=>choose('real');$('sim').onclick=()=>choose('sim');
+$('prev').onclick=()=>change($('clip').selectedIndex-1);$('next').onclick=()=>change($('clip').selectedIndex+1);
+$('clip').onchange=()=>change($('clip').selectedIndex);$('view').onchange=scores;
+$('toggle').onclick=()=>movie.paused?play():movie.pause();
+$('rate').onchange=()=>movie.playbackRate=+$('rate').value;
+$('crop').onchange=()=>{canvas.hidden=$('crop').value==='0';movie.hidden=!canvas.hidden;draw()};
+$('frame').oninput=()=>{movie.pause();movie.currentTime=(+$('frame').value+.1)/data.fps};
+movie.onpause=()=>set('toggle','播放');movie.onplay=()=>set('toggle','暂停');
+movie.onseeked=draw;movie.onloadeddata=draw;movie.ontimeupdate=draw;
+movie.onerror=()=>set('meta','浏览器无法解码视频，请用上方链接打开原视频。');
+if(movie.requestVideoFrameCallback){
+ const redraw=()=>{draw();movie.requestVideoFrameCallback(redraw)};movie.requestVideoFrameCallback(redraw)
+}
+choose('real');
+</script>
+</html>
